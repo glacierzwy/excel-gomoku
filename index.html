@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel 摸鱼五子棋 (联机版)</title>
+    <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --excel-green: #217346;
+            --header-bg: #f8f9fa;
+            --border-color: #d4d4d4;
+            --selection-border: #217346;
+        }
+
+        body {
+            font-family: 'Segoe UI', Calibri, Helvetica, Arial, sans-serif;
+            margin: 0;
+            background-color: #fff;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        /* 顶部绿条 */
+        .top-bar {
+            background-color: var(--excel-green);
+            color: white;
+            padding: 8px 15px;
+            font-size: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* 菜单栏 */
+        .ribbon {
+            background-color: #f3f2f1;
+            padding: 10px 15px;
+            border-bottom: 1px solid #e1dfdd;
+            display: flex;
+            gap: 20px;
+            font-size: 14px;
+            color: #252525;
+        }
+        .ribbon span { cursor: pointer; }
+        .ribbon span.active-tab {
+            color: var(--excel-green);
+            font-weight: 600;
+            border-bottom: 2px solid var(--excel-green);
+            padding-bottom: 8px;
+            margin-bottom: -11px;
+        }
+
+        /* 工具栏区域 */
+        .toolbar {
+            padding: 8px 15px;
+            background: #f3f2f1;
+            border-bottom: 1px solid #e1dfdd;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            height: 40px;
+        }
+
+        .btn {
+            background: white;
+            border: 1px solid #d1d1d1;
+            padding: 5px 15px;
+            border-radius: 2px;
+            cursor: pointer;
+            font-size: 13px;
+        }
+        .btn:hover { background-color: #e1dfdd; }
+        .btn-green { background-color: var(--excel-green); color: white; border: none; }
+        .btn-green:hover { background-color: #1e6b41; }
+
+        .game-info {
+            font-size: 14px;
+            color: #444;
+            font-weight: bold;
+        }
+
+        /* 游戏主区域 */
+        .spreadsheet-container {
+            display: grid;
+            grid-template-columns: 40px 1fr;
+            grid-template-rows: 25px 1fr;
+            height: 100%;
+            overflow: auto;
+            background: #fff;
+            position: relative;
+        }
+
+        /* 棋盘样式保持不变 */
+        .col-headers {
+            display: grid;
+            grid-template-columns: repeat(15, 40px);
+            background: var(--header-bg);
+            position: sticky; top: 0; z-index: 5;
+        }
+        .col-header {
+            border-right: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--border-color);
+            text-align: center; line-height: 25px; font-size: 12px; color: #666;
+        }
+        .row-headers {
+            display: grid;
+            grid-template-rows: repeat(15, 40px);
+            background: var(--header-bg);
+            position: sticky; left: 0; z-index: 5;
+        }
+        .row-header {
+            border-right: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--border-color);
+            text-align: center; line-height: 40px; font-size: 12px; color: #666;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(15, 40px);
+            grid-template-rows: repeat(15, 40px);
+        }
+        .cell {
+            border-right: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--border-color);
+            width: 40px; height: 40px;
+            display: flex; justify-content: center; align-items: center;
+            cursor: cell; position: relative;
+        }
+        .cell:hover { background-color: #f3f2f1; border: 2px solid var(--excel-green); z-index: 1; }
+        .corner {
+            background: var(--header-bg);
+            border-right: 1px solid var(--border-color);
+            border-bottom: 1px solid var(--border-color);
+            position: sticky; top: 0; left: 0; z-index: 10;
+        }
+
+        /* 棋子 */
+        .piece {
+            width: 30px; height: 30px; border-radius: 50%;
+            box-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+            position: absolute; z-index: 2;
+        }
+        .black { background: radial-gradient(circle at 10px 10px, #444, #000); }
+        .white { background: radial-gradient(circle at 10px 10px, #fff, #ddd); border: 1px solid #ccc; }
+
+        /* 底部状态栏 */
+        .status-bar {
+            background: #f3f2f1;
+            border-top: 1px solid #e1dfdd;
+            padding: 5px 15px;
+            font-size: 12px;
+            color: #666;
+            display: flex;
+            justify-content: space-between;
+        }
+        
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; display: inline-block;}
+        .dot.online { background: #217346; }
+
+        /* 弹窗通用样式 */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.4); z-index: 1000;
+            display: flex; justify-content: center; align-items: center;
+        }
+        .modal-window {
+            background: white; width: 400px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            border: 1px solid #ccc;
+        }
+        .modal-header {
+            background: white; padding: 15px;
+            font-size: 18px; font-weight: 500;
+            border-bottom: 1px solid #f0f0f0;
+            display: flex; justify-content: space-between;
+        }
+        .modal-body { padding: 20px; }
+        
+        /* 连接界面样式 */
+        .connection-box {
+            display: flex; flex-direction: column; gap: 15px;
+        }
+        .id-display {
+            background: #f0f0f0; padding: 10px; 
+            font-family: monospace; font-size: 16px; 
+            border: 1px solid #ccc; text-align: center;
+            user-select: text; /* 允许复制 */
+        }
+        .input-group { display: flex; gap: 10px; }
+        input { padding: 8px; flex-grow: 1; border: 1px solid #ccc; }
+
+    </style>
+</head>
+<body>
+
+    <div class="top-bar">
+        <span class="file-name">多人在线摸鱼工作表.xlsx - Excel</span>
+        <span>User</span>
+    </div>
+
+    <div class="ribbon">
+        <span>文件</span>
+        <span class="active-tab">开始</span>
+        <span>插入</span>
+        <span>数据</span>
+        <span>视图</span>
+    </div>
+
+    <div class="toolbar">
+        <button class="btn" onclick="location.reload()">🔄 重开一局</button>
+        <div class="game-info" id="gameStatus">等待连接...</div>
+        <div style="flex-grow:1"></div>
+        <div style="font-family: Consolas; color: #666;">fx = NETWORK("P2P")</div>
+    </div>
+
+    <div class="spreadsheet-container">
+        <div class="corner"></div>
+        <div class="col-headers" id="colHeaders"></div>
+        <div class="row-headers" id="rowHeaders"></div>
+        <div class="grid" id="grid"></div>
+    </div>
+
+    <div class="status-bar">
+        <div class="status-indicator">
+            <span class="dot" id="statusDot"></span>
+            <span id="networkStatus">离线模式</span>
+        </div>
+        <span>100%</span>
+    </div>
+
+    <div class="modal-overlay" id="connectModal">
+        <div class="modal-window">
+            <div class="modal-header">
+                建立连接
+            </div>
+            <div class="modal-body connection-box">
+                <p style="margin:0; font-size:14px; color:#666;">
+                    把这个 ID 发给朋友，或者输入朋友发来的 ID。
+                </p>
+                
+                <div style="text-align: center;">
+                    <div style="margin-bottom:5px;">我的 ID (点击复制):</div>
+                    <div class="id-display" id="myIdDisplay" onclick="copyId()">正在获取...</div>
+                </div>
+
+                <div style="text-align: center; border-top: 1px solid #eee; padding-top:15px; margin-top:5px;">
+                    <div style="margin-bottom:5px;">加入朋友的房间:</div>
+                    <div class="input-group">
+                        <input type="text" id="friendIdInput" placeholder="粘贴朋友的 ID">
+                        <button class="btn btn-green" onclick="joinGame()">连接</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="resultModal" style="display: none;">
+        <div class="modal-window" style="width: 300px;">
+            <div class="modal-header">
+                <span>Microsoft Excel</span>
+                <span style="cursor:pointer" onclick="location.reload()">✕</span>
+            </div>
+            <div class="modal-body" style="display:flex; align-items:center; gap:15px;">
+                <div style="width:32px; height:32px; background:#217346; color:white; display:flex; justify-content:center; align-items:center; font-size:20px;">!</div>
+                <div id="resultMessage">游戏结束</div>
+            </div>
+            <div style="background:#f0f0f0; padding:10px; text-align:right;">
+                <button class="btn" onclick="location.reload()">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 游戏逻辑变量 ---
+        const BOARD_SIZE = 15;
+        let board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
+        let myColor = null; // 'black' (Host) or 'white' (Guest)
+        let isMyTurn = false;
+        let isGameActive = false;
+        
+        // --- P2P 网络变量 ---
+        let peer = null;
+        let conn = null;
+
+        // --- DOM 元素 ---
+        const gridElement = document.getElementById('grid');
+        const connectModal = document.getElementById('connectModal');
+        const myIdDisplay = document.getElementById('myIdDisplay');
+        const gameStatus = document.getElementById('gameStatus');
+        const statusDot = document.getElementById('statusDot');
+        const networkStatus = document.getElementById('networkStatus');
+
+        // 1. 初始化界面
+        function initBoard() {
+            const colHeaders = document.getElementById('colHeaders');
+            const rowHeaders = document.getElementById('rowHeaders');
+
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                // 列头 A-O
+                const c = document.createElement('div');
+                c.className = 'col-header';
+                c.textContent = String.fromCharCode(65 + i);
+                colHeaders.appendChild(c);
+                
+                // 行头 1-15
+                const r = document.createElement('div');
+                r.className = 'row-header';
+                r.textContent = i + 1;
+                rowHeaders.appendChild(r);
+            }
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.onclick = () => onCellClick(r, c);
+                    gridElement.appendChild(cell);
+                }
+            }
+        }
+
+        // 2. PeerJS 初始化
+        function initPeer() {
+            // 创建 Peer 实例 (不申请自己的Key，使用官方公共云)
+            peer = new Peer(); 
+
+            peer.on('open', (id) => {
+                myIdDisplay.innerText = id;
+                networkStatus.innerText = "在线 - 等待对手";
+                statusDot.classList.add('online');
+            });
+
+            // 被动连接（当我是房主，别人连我）
+            peer.on('connection', (connection) => {
+                setupConnection(connection);
+                // 房主执黑，先手
+                startGame('black');
+                // 告诉对方他是白棋
+                setTimeout(() => {
+                    conn.send({ type: 'start', color: 'white' });
+                }, 500);
+            });
+
+            peer.on('error', (err) => {
+                alert("连接错误: " + err.type);
+            });
+        }
+
+        // 3. 主动连接（我去连房主）
+        function joinGame() {
+            const friendId = document.getElementById('friendIdInput').value.trim();
+            if (!friendId) return alert("请输入ID");
+            
+            const connection = peer.connect(friendId);
+            setupConnection(connection);
+        }
+
+        // 4. 建立数据通道
+        function setupConnection(connection) {
+            conn = connection;
+            connectModal.style.display = 'none';
+            networkStatus.innerText = "已连接至工作组";
+
+            conn.on('data', (data) => {
+                handleNetworkData(data);
+            });
+
+            conn.on('close', () => {
+                alert("对方已断开连接");
+                location.reload();
+            });
+        }
+
+        // 5. 处理网络消息
+        function handleNetworkData(data) {
+            if (data.type === 'start') {
+                startGame(data.color); // 接收房主分配的颜色
+            } else if (data.type === 'move') {
+                placePiece(data.r, data.c, data.color);
+                isMyTurn = true; // 对方下完了，轮到我
+                updateStatus();
+                checkWin(data.r, data.c, data.color);
+            }
+        }
+
+        // 6. 开始游戏
+        function startGame(color) {
+            myColor = color;
+            isGameActive = true;
+            isMyTurn = (color === 'black'); // 黑棋先手
+            updateStatus();
+        }
+
+        function updateStatus() {
+            if (!isGameActive) return;
+            if (isMyTurn) {
+                gameStatus.textContent = `🟢 轮到你了 (你是${myColor === 'black' ? '黑棋' : '白棋'})`;
+                gameStatus.style.color = "#217346";
+            } else {
+                gameStatus.textContent = `⏳ 等待对手... (你是${myColor === 'black' ? '黑棋' : '白棋'})`;
+                gameStatus.style.color = "#666";
+            }
+        }
+
+        // 7. 点击下棋
+        function onCellClick(r, c) {
+            if (!isGameActive || !isMyTurn || board[r][c] !== null) return;
+
+            // 本地落子
+            placePiece(r, c, myColor);
+            
+            // 发送给对方
+            if (conn && conn.open) {
+                conn.send({ type: 'move', r: r, c: c, color: myColor });
+            }
+
+            // 检查胜利
+            if (checkWin(r, c, myColor)) {
+                // 已经在 placePiece 里处理了，这里不需要额外弹窗逻辑
+            } else {
+                isMyTurn = false;
+                updateStatus();
+            }
+        }
+
+        // 8. 绘制棋子
+        function placePiece(r, c, color) {
+            board[r][c] = color;
+            const index = r * BOARD_SIZE + c;
+            const cell = gridElement.children[index];
+            
+            const piece = document.createElement('div');
+            piece.className = `piece ${color}`;
+            cell.appendChild(piece);
+        }
+
+        // 9. 胜负判断
+        function checkWin(r, c, color) {
+            const directions = [[0,1], [1,0], [1,1], [1,-1]];
+            for (let [dr, dc] of directions) {
+                let count = 1;
+                for (let i=1; i<5; i++) {
+                    if (isValid(r+dr*i, c+dc*i) && board[r+dr*i][c+dc*i] === color) count++; else break;
+                }
+                for (let i=1; i<5; i++) {
+                    if (isValid(r-dr*i, c-dc*i) && board[r-dr*i][c-dc*i] === color) count++; else break;
+                }
+                if (count >= 5) {
+                    showResult(color === myColor ? "恭喜，你赢了！" : "很遗憾，你输了。");
+                    isGameActive = false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isValid(r, c) { return r>=0 && r<BOARD_SIZE && c>=0 && c<BOARD_SIZE; }
+
+        function showResult(msg) {
+            document.getElementById('resultModal').style.display = 'flex';
+            document.getElementById('resultMessage').textContent = msg;
+        }
+
+        // 辅助工具
+        function copyId() {
+            const id = myIdDisplay.innerText;
+            if (id && id !== '正在获取...') {
+                navigator.clipboard.writeText(id).then(() => {
+                    alert("ID 已复制！发给朋友吧。");
+                });
+            }
+        }
+
+        // 启动
+        initBoard();
+        initPeer();
+
+    </script>
+</body>
+</html>
