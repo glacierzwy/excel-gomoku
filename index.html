@@ -278,281 +278,211 @@
         </div>
     </div>
 
-    <script>// --- 游戏逻辑变量 ---
-    const BOARD_SIZE = 15;
-    let board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
-    let myColor = null; 
-    let isMyTurn = false;
-    let isGameActive = false;
-    
-    // --- P2P 网络变量 ---
-    let peer = null;
-    let conn = null;
+    <script>
+        // --- 游戏逻辑变量 ---
+        const BOARD_SIZE = 15;
+        let board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
+        let myColor = null; // 'black' (Host) or 'white' (Guest)
+        let isMyTurn = false;
+        let isGameActive = false;
+        
+        // --- P2P 网络变量 ---
+        let peer = null;
+        let conn = null;
 
-    // --- DOM 元素 ---
-    const gridElement = document.getElementById('grid');
-    const connectModal = document.getElementById('connectModal');
-    const myIdDisplay = document.getElementById('myIdDisplay');
-    const gameStatus = document.getElementById('gameStatus');
-    const statusDot = document.getElementById('statusDot');
-    const networkStatus = document.getElementById('networkStatus');
-    const friendIdInput = document.getElementById('friendIdInput');
+        // --- DOM 元素 ---
+        const gridElement = document.getElementById('grid');
+        const connectModal = document.getElementById('connectModal');
+        const myIdDisplay = document.getElementById('myIdDisplay');
+        const gameStatus = document.getElementById('gameStatus');
+        const statusDot = document.getElementById('statusDot');
+        const networkStatus = document.getElementById('networkStatus');
 
-    // 1. 初始化界面
-    function initBoard() {
-        const colHeaders = document.getElementById('colHeaders');
-        const rowHeaders = document.getElementById('rowHeaders');
-        colHeaders.innerHTML = ''; rowHeaders.innerHTML = ''; gridElement.innerHTML = '';
+        // 1. 初始化界面
+        function initBoard() {
+            const colHeaders = document.getElementById('colHeaders');
+            const rowHeaders = document.getElementById('rowHeaders');
 
-        for (let i = 0; i < BOARD_SIZE; i++) {
-            const c = document.createElement('div');
-            c.className = 'col-header';
-            c.textContent = String.fromCharCode(65 + i);
-            colHeaders.appendChild(c);
-            
-            const r = document.createElement('div');
-            r.className = 'row-header';
-            r.textContent = i + 1;
-            rowHeaders.appendChild(r);
-        }
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                // 列头 A-O
+                const c = document.createElement('div');
+                c.className = 'col-header';
+                c.textContent = String.fromCharCode(65 + i);
+                colHeaders.appendChild(c);
+                
+                // 行头 1-15
+                const r = document.createElement('div');
+                r.className = 'row-header';
+                r.textContent = i + 1;
+                rowHeaders.appendChild(r);
+            }
 
-        for (let r = 0; r < BOARD_SIZE; r++) {
-            for (let c = 0; c < BOARD_SIZE; c++) {
-                const cell = document.createElement('div');
-                cell.className = 'cell';
-                cell.onclick = () => onCellClick(r, c);
-                gridElement.appendChild(cell);
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.onclick = () => onCellClick(r, c);
+                    gridElement.appendChild(cell);
+                }
             }
         }
-    }
 
-    // 2. PeerJS 初始化 (增加 debug 模式)
-    function initPeer() {
-        // debug: 2 可以看到详细的连接日志
-        peer = new Peer(null, { debug: 2 }); 
+        // 2. PeerJS 初始化
+        function initPeer() {
+            // 创建 Peer 实例 (不申请自己的Key，使用官方公共云)
+            peer = new Peer(); 
 
-        peer.on('open', (id) => {
-            console.log('My peer ID is: ' + id);
-            myIdDisplay.innerText = id;
-            networkStatus.innerText = "在线 - ID生成完毕";
-            statusDot.classList.add('online');
-        });
+            peer.on('open', (id) => {
+                myIdDisplay.innerText = id;
+                networkStatus.innerText = "在线 - 等待对手";
+                statusDot.classList.add('online');
+            });
 
-        // 被动连接（我是房主）
-        peer.on('connection', (connection) => {
-            console.log("收到连接请求...");
-            setupConnection(connection);
-        });
-
-        peer.on('error', (err) => {
-            console.error(err);
-            alert("网络错误: " + err.type + "\n如果是 browser-incompatible，请更换浏览器。\n如果是 disconnected，请刷新页面。");
-        });
-    }
-
-    // 3. 主动连接（我是加入者）
-    function joinGame() {
-        const friendId = friendIdInput.value.trim();
-        if (!friendId) return alert("请输入朋友的 ID");
-        if (friendId === peer.id) return alert("不能连接自己！");
-
-        // 按钮变色提示正在连接
-        const btn = document.querySelector('.btn-green');
-        const originalText = btn.innerText;
-        btn.innerText = "正在呼叫...";
-        btn.disabled = true;
-
-        const connection = peer.connect(friendId);
-        
-        // 关键修复：如果你是加入者，必须监听 open 事件来确认连接成功
-        connection.on('open', () => {
-            console.log("连接已建立！");
-            setupConnection(connection);
-        });
-
-        // 5秒连不上就报错
-        setTimeout(() => {
-            if (!conn) {
-                btn.innerText = originalText;
-                btn.disabled = false;
-                alert("连接超时！\n可能原因：\n1. ID 输错了\n2. 对方关闭了页面\n3. 公司/学校网络防火墙拦截了P2P连接\n\n建议：双方切换到手机热点再试。");
-            }
-        }, 8000);
-
-        // 如果连接直接报错
-        connection.on('error', (err) => {
-            alert("连接失败: " + err);
-            btn.innerText = originalText;
-            btn.disabled = false;
-        });
-    }
-
-    // 4. 建立数据通道 (通用)
-    function setupConnection(connection) {
-        conn = connection;
-        
-        // 只有连接真正 Open 了，才关闭弹窗
-        // 如果我是房主，连接其实已经 open 了，但再次确认无妨
-        // 如果我是加入者，这里会再次确认
-        
-        connectModal.style.display = 'none';
-        networkStatus.innerText = "🟢 已连接到对端";
-        
-        // 如果我是房主（被动连接者），连接成功后发送开始指令
-        if (peer.connections[connection.peer]) { 
-             // 简单的判断：如果我是被连接的一方，通常 connection.peer 是对方ID
-             // 但更准确的是看谁触发的 joinGame。
-             // 这里简化逻辑：只要建立了连接，双方先握手
-             conn.send({ type: 'handshake', from: peer.id });
-        }
-
-        conn.on('data', (data) => {
-            handleNetworkData(data);
-        });
-
-        conn.on('close', () => {
-            alert("对方已断开连接");
-            location.reload();
-        });
-    }
-
-    // 5. 处理网络消息
-    function handleNetworkData(data) {
-        console.log("收到数据:", data);
-
-        // 握手逻辑：谁收到了 handshake，谁就是“被连接者”（也就是房主逻辑的确认）
-        // 但为了简单，我们通过“谁先发起连接”来定黑白比较复杂。
-        // 这里采用：ID 字母排序小的执黑（由于是随机ID，这很公平且无需协商）
-        
-        if (data.type === 'handshake') {
-            // 比较 ID 决定执子
-            if (peer.id < data.from) {
-                startGame('black'); // 我是黑棋
-                conn.send({ type: 'start_game_ack', color: 'white' }); // 告诉对方他是白
-            }
-        } 
-        else if (data.type === 'start_game_ack') {
-            startGame(data.color);
-        }
-        else if (data.type === 'move') {
-            placePiece(data.r, data.c, data.color);
-            isMyTurn = true; 
-            updateStatus();
-            checkWin(data.r, data.c, data.color);
-        }
-        else if (data.type === 'restart') {
-             if(confirm("对方请求重开一局，同意吗？")) {
-                 resetBoardLocally();
-                 conn.send({ type: 'restart_agree' });
-             }
-        }
-        else if (data.type === 'restart_agree') {
-            resetBoardLocally();
-        }
-    }
-
-    // 6. 开始游戏
-    function startGame(color) {
-        myColor = color;
-        isGameActive = true;
-        isMyTurn = (color === 'black'); 
-        
-        // 视觉反馈
-        gameStatus.innerHTML = `游戏开始！你是 <span style="color:${color==='black'?'black':'#aaa'}">${color==='black'?'⚫ 黑棋':'⚪ 白棋'}</span>`;
-        updateStatus();
-    }
-
-    function updateStatus() {
-        if (!isGameActive) return;
-        if (isMyTurn) {
-            gameStatus.innerHTML = `🟢 <b>轮到你了</b> (${myColor==='black'?'黑':'白'})`;
-            gameStatus.style.color = "#217346";
-            document.title = "轮到你了 - Excel五子棋";
-        } else {
-            gameStatus.innerHTML = `⏳ 等待对方... (${myColor==='black'?'黑':'白'})`;
-            gameStatus.style.color = "#666";
-            document.title = "等待中... - Excel五子棋";
-        }
-    }
-
-    // 7. 点击下棋
-    function onCellClick(r, c) {
-        if (!isGameActive) {
-            if(!conn) alert("请先连接朋友！");
-            return;
-        }
-        if (!isMyTurn || board[r][c] !== null) return;
-
-        placePiece(r, c, myColor);
-        
-        if (conn && conn.open) {
-            conn.send({ type: 'move', r: r, c: c, color: myColor });
-        }
-
-        if (checkWin(r, c, myColor)) {
-            // win logic handled
-        } else {
-            isMyTurn = false;
-            updateStatus();
-        }
-    }
-
-    function placePiece(r, c, color) {
-        board[r][c] = color;
-        const index = r * BOARD_SIZE + c;
-        const cell = gridElement.children[index];
-        const piece = document.createElement('div');
-        piece.className = `piece ${color}`;
-        cell.appendChild(piece);
-    }
-
-    // 9. 胜负判断
-    function checkWin(r, c, color) {
-        const directions = [[0,1], [1,0], [1,1], [1,-1]];
-        for (let [dr, dc] of directions) {
-            let count = 1;
-            for (let i=1; i<5; i++) {
-                if (isValid(r+dr*i, c+dc*i) && board[r+dr*i][c+dc*i] === color) count++; else break;
-            }
-            for (let i=1; i<5; i++) {
-                if (isValid(r-dr*i, c-dc*i) && board[r-dr*i][c-dc*i] === color) count++; else break;
-            }
-            if (count >= 5) {
+            // 被动连接（当我是房主，别人连我）
+            peer.on('connection', (connection) => {
+                setupConnection(connection);
+                // 房主执黑，先手
+                startGame('black');
+                // 告诉对方他是白棋
                 setTimeout(() => {
-                    const msg = color === myColor ? "恭喜，你赢了！" : "很遗憾，你输了。";
-                    if(confirm(msg + "\n要再来一局吗？")) {
-                        conn.send({type: 'restart'});
-                        // 注意：这里需要对方确认，暂不立即重置
-                    }
-                }, 100);
-                isGameActive = false;
-                return true;
+                    conn.send({ type: 'start', color: 'white' });
+                }, 500);
+            });
+
+            peer.on('error', (err) => {
+                alert("连接错误: " + err.type);
+            });
+        }
+
+        // 3. 主动连接（我去连房主）
+        function joinGame() {
+            const friendId = document.getElementById('friendIdInput').value.trim();
+            if (!friendId) return alert("请输入ID");
+            
+            const connection = peer.connect(friendId);
+            setupConnection(connection);
+        }
+
+        // 4. 建立数据通道
+        function setupConnection(connection) {
+            conn = connection;
+            connectModal.style.display = 'none';
+            networkStatus.innerText = "已连接至工作组";
+
+            conn.on('data', (data) => {
+                handleNetworkData(data);
+            });
+
+            conn.on('close', () => {
+                alert("对方已断开连接");
+                location.reload();
+            });
+        }
+
+        // 5. 处理网络消息
+        function handleNetworkData(data) {
+            if (data.type === 'start') {
+                startGame(data.color); // 接收房主分配的颜色
+            } else if (data.type === 'move') {
+                placePiece(data.r, data.c, data.color);
+                isMyTurn = true; // 对方下完了，轮到我
+                updateStatus();
+                checkWin(data.r, data.c, data.color);
             }
         }
-        return false;
-    }
 
-    function resetBoardLocally() {
-        board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
-        const cells = document.querySelectorAll('.cell');
-        cells.forEach(c => c.innerHTML = '');
-        // 重新分配先手逻辑略复杂，这里简化为赢家下一局继续执该颜色，或者重新握手
-        // 简单处理：保持颜色不变，黑棋先走
-        isGameActive = true;
-        isMyTurn = (myColor === 'black');
-        updateStatus();
-    }
-
-    function isValid(r, c) { return r>=0 && r<BOARD_SIZE && c>=0 && c<BOARD_SIZE; }
-    function copyId() {
-        const id = myIdDisplay.innerText;
-        if (id && id.length > 5) {
-            navigator.clipboard.writeText(id).then(() => alert("ID 已复制"));
+        // 6. 开始游戏
+        function startGame(color) {
+            myColor = color;
+            isGameActive = true;
+            isMyTurn = (color === 'black'); // 黑棋先手
+            updateStatus();
         }
-    }
 
-    initBoard();
-    initPeer();
+        function updateStatus() {
+            if (!isGameActive) return;
+            if (isMyTurn) {
+                gameStatus.textContent = `🟢 轮到你了 (你是${myColor === 'black' ? '黑棋' : '白棋'})`;
+                gameStatus.style.color = "#217346";
+            } else {
+                gameStatus.textContent = `⏳ 等待对手... (你是${myColor === 'black' ? '黑棋' : '白棋'})`;
+                gameStatus.style.color = "#666";
+            }
+        }
+
+        // 7. 点击下棋
+        function onCellClick(r, c) {
+            if (!isGameActive || !isMyTurn || board[r][c] !== null) return;
+
+            // 本地落子
+            placePiece(r, c, myColor);
+            
+            // 发送给对方
+            if (conn && conn.open) {
+                conn.send({ type: 'move', r: r, c: c, color: myColor });
+            }
+
+            // 检查胜利
+            if (checkWin(r, c, myColor)) {
+                // 已经在 placePiece 里处理了，这里不需要额外弹窗逻辑
+            } else {
+                isMyTurn = false;
+                updateStatus();
+            }
+        }
+
+        // 8. 绘制棋子
+        function placePiece(r, c, color) {
+            board[r][c] = color;
+            const index = r * BOARD_SIZE + c;
+            const cell = gridElement.children[index];
+            
+            const piece = document.createElement('div');
+            piece.className = `piece ${color}`;
+            cell.appendChild(piece);
+        }
+
+        // 9. 胜负判断
+        function checkWin(r, c, color) {
+            const directions = [[0,1], [1,0], [1,1], [1,-1]];
+            for (let [dr, dc] of directions) {
+                let count = 1;
+                for (let i=1; i<5; i++) {
+                    if (isValid(r+dr*i, c+dc*i) && board[r+dr*i][c+dc*i] === color) count++; else break;
+                }
+                for (let i=1; i<5; i++) {
+                    if (isValid(r-dr*i, c-dc*i) && board[r-dr*i][c-dc*i] === color) count++; else break;
+                }
+                if (count >= 5) {
+                    showResult(color === myColor ? "恭喜，你赢了！" : "很遗憾，你输了。");
+                    isGameActive = false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function isValid(r, c) { return r>=0 && r<BOARD_SIZE && c>=0 && c<BOARD_SIZE; }
+
+        function showResult(msg) {
+            document.getElementById('resultModal').style.display = 'flex';
+            document.getElementById('resultMessage').textContent = msg;
+        }
+
+        // 辅助工具
+        function copyId() {
+            const id = myIdDisplay.innerText;
+            if (id && id !== '正在获取...') {
+                navigator.clipboard.writeText(id).then(() => {
+                    alert("ID 已复制！发给朋友吧。");
+                });
+            }
+        }
+
+        // 启动
+        initBoard();
+        initPeer();
+
     </script>
 </body>
 </html>
